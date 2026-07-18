@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dashboard BI — E-commerce</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<style>
+  :root {
+    --bg: #f7f6f3;
+    --card: #ffffff;
+    --border: #e1e0d9;
+    --text: #1a1a19;
+    --text-secondary: #52514e;
+    --text-muted: #898781;
+    --accent: #2a78d6;
+    --accent2: #eb6834;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    margin: 0;
+    padding: 2rem;
+  }
+  .container { max-width: 960px; margin: 0 auto; }
+  h1 { font-size: 22px; font-weight: 500; margin-bottom: 4px; }
+  .subtitle { color: var(--text-secondary); font-size: 14px; margin-bottom: 1.5rem; }
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 12px;
+    margin-bottom: 1.5rem;
+  }
+  .metric-card {
+    background: var(--card);
+    border: 0.5px solid var(--border);
+    border-radius: 12px;
+    padding: 1rem;
+  }
+  .metric-label { font-size: 13px; color: var(--text-secondary); margin: 0 0 4px; }
+  .metric-value { font-size: 24px; font-weight: 500; margin: 0; }
+  .chart-card {
+    background: var(--card);
+    border: 0.5px solid var(--border);
+    border-radius: 12px;
+    padding: 1.25rem;
+    margin-bottom: 1.5rem;
+  }
+  .legend { display: flex; gap: 16px; margin-bottom: 8px; font-size: 12px; color: var(--text-secondary); }
+  .legend-item { display: flex; align-items: center; gap: 4px; }
+  .legend-dot { width: 10px; height: 10px; border-radius: 2px; }
+  .chart-wrapper { position: relative; height: 280px; }
+  .insights-card {
+    background: var(--card);
+    border: 0.5px solid var(--border);
+    border-radius: 12px;
+    padding: 1.25rem;
+  }
+  .insights-header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .insight-item { border-left: 3px solid var(--accent); padding: 8px 12px; margin-bottom: 10px; background: var(--bg); border-radius: 0 8px 8px 0; }
+  .insight-title { font-weight: 500; font-size: 14px; margin: 0 0 4px; }
+  .insight-text { font-size: 13px; color: var(--text-secondary); margin: 0 0 4px; line-height: 1.5; }
+  .insight-action { font-size: 13px; color: var(--accent); margin: 0; }
+  button {
+    background: transparent;
+    border: 0.5px solid var(--text-secondary);
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-size: 13px;
+    cursor: pointer;
+    color: var(--text);
+  }
+  button:hover { background: var(--bg); }
+  .upload-row { display: flex; gap: 10px; align-items: center; margin-bottom: 1.5rem; }
+  #status-msg { font-size: 13px; color: var(--text-muted); }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Dashboard de inteligencia de negocio</h1>
+  <p class="subtitle">Métricas de e-commerce con detección de anomalías e insights generados por IA</p>
+
+  <div class="upload-row">
+    <input type="file" id="csvInput" accept=".csv" />
+    <button id="uploadBtn">Cargar CSV real</button>
+    <span id="status-msg">Usando datos de ejemplo</span>
+  </div>
+
+  <div class="metrics-grid" id="metricsGrid"></div>
+
+  <div class="chart-card">
+    <div class="legend">
+      <span class="legend-item"><span class="legend-dot" style="background:var(--accent)"></span>Ventas (€)</span>
+      <span class="legend-item"><span class="legend-dot" style="background:var(--accent2)"></span>CAC (€)</span>
+    </div>
+    <div class="chart-wrapper">
+      <canvas id="salesChart" role="img" aria-label="Evolución de ventas y coste de adquisición de cliente"></canvas>
+    </div>
+  </div>
+
+  <div class="insights-card">
+    <div class="insights-header">
+      <span style="font-weight:500;font-size:15px;">Insights generados por IA</span>
+      <button id="regenBtn" style="margin-left:auto;">Regenerar</button>
+    </div>
+    <div id="insightsContainer"><p style="color:var(--text-muted);">Cargando...</p></div>
+  </div>
+</div>
+
+<script>
+// En local, deja esto en localhost. Al desplegar el backend (ej. en Render),
+// cambia esta línea por la URL pública de tu API, ej:
+// const API_BASE = "https://bi-dashboard-api.onrender.com/api";
+const API_BASE = "http://localhost:5000/api";
+let chartInstance = null;
+
+function renderMetrics(summary) {
+  const grid = document.getElementById("metricsGrid");
+  const items = [
+    { label: "Ventas (periodo)", value: summary.revenue.toLocaleString('es-ES') + " €" },
+    { label: "ROAS", value: summary.roas + "x" },
+    { label: "AOV", value: summary.aov + " €" },
+    { label: "CVR", value: summary.cvr + "%" },
+    { label: "CAC", value: summary.cac + " €" },
+  ];
+  grid.innerHTML = items.map(i => `
+    <div class="metric-card">
+      <p class="metric-label">${i.label}</p>
+      <p class="metric-value">${i.value}</p>
+    </div>
+  `).join("");
+}
+
+function renderChart(series) {
+  if (chartInstance) chartInstance.destroy();
+  const ctx = document.getElementById("salesChart");
+  chartInstance = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: series.dates,
+      datasets: [
+        { label: 'Ventas', data: series.revenue, borderColor: '#2a78d6', backgroundColor: 'rgba(42,120,214,0.08)', fill: true, tension: 0.3, borderWidth: 2, pointRadius: 0, yAxisID: 'y' },
+        { label: 'CAC', data: series.cac, borderColor: '#eb6834', borderDash: [6,3], fill: false, tension: 0.3, borderWidth: 2, pointRadius: 0, yAxisID: 'y1' }
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        y: { position: 'left', grid: { color: '#e1e0d9' }, ticks: { color: '#898781' } },
+        y1: { position: 'right', grid: { display: false }, ticks: { color: '#898781' } },
+        x: { grid: { display: false }, ticks: { color: '#898781', maxTicksLimit: 10 } }
+      }
+    }
+  });
+}
+
+function renderInsights(insights) {
+  const container = document.getElementById("insightsContainer");
+  if (!insights || insights.length === 0) {
+    container.innerHTML = '<p style="color:var(--text-muted);">Sin insights disponibles.</p>';
+    return;
+  }
+  container.innerHTML = insights.map(i => `
+    <div class="insight-item">
+      <p class="insight-title">${i.titulo}</p>
+      <p class="insight-text">${i.explicacion}</p>
+      <p class="insight-action">→ ${i.accion_recomendada}</p>
+    </div>
+  `).join("");
+}
+
+async function loadMetrics() {
+  const res = await fetch(`${API_BASE}/metrics`);
+  const data = await res.json();
+  renderMetrics(data.summary);
+  renderChart(data.series);
+}
+
+async function loadInsights() {
+  document.getElementById("insightsContainer").innerHTML = '<p style="color:var(--text-muted);">Generando análisis...</p>';
+  const res = await fetch(`${API_BASE}/insights`);
+  const data = await res.json();
+  renderInsights(data.insights);
+}
+
+document.getElementById("regenBtn").addEventListener("click", loadInsights);
+
+document.getElementById("uploadBtn").addEventListener("click", async () => {
+  const fileInput = document.getElementById("csvInput");
+  const statusMsg = document.getElementById("status-msg");
+  if (!fileInput.files.length) {
+    statusMsg.textContent = "Selecciona un archivo CSV primero";
+    return;
+  }
+  const formData = new FormData();
+  formData.append("file", fileInput.files[0]);
+  statusMsg.textContent = "Subiendo...";
+  try {
+    const res = await fetch(`${API_BASE}/upload`, { method: "POST", body: formData });
+    const data = await res.json();
+    if (data.error) {
+      statusMsg.textContent = "Error: " + data.error;
+    } else {
+      statusMsg.textContent = `Datos reales cargados (${data.rows} filas)`;
+      await loadMetrics();
+      await loadInsights();
+    }
+  } catch (e) {
+    statusMsg.textContent = "Error al conectar con la API";
+  }
+});
+
+loadMetrics();
+loadInsights();
+</script>
+</body>
+</html>
